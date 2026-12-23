@@ -1,34 +1,144 @@
 # Compliance Violations and Warnings Analysis
 
-## Executive Summary (As of 2026-08-20)
+## Executive Summary (As of 2026-08-27)
 
-🎯 **Mission Status: PASSING CONFORMA WITH POLICY EXCLUSIONS**
+🔴 **Mission Status: NEW VIOLATIONS DETECTED - REGRESSION**
 
-| KPI | Current | Trend | Target | Alert |
-|-----|---------|-------|--------|-------|
-| **Blocking Violations** | 0 | ✅ | **0** | ✅ |
-| **Warnings** | 691 | ⚠️ POLICY-MANAGED | N/A | ✅ |
-| **Success Rate** | 100% (0 failures) | ✅ Passing | **99%+** | ✅ |
-| **Hermetic Attribution Deadline** | 2026-10-01 | ⏰ **42 DAYS** | Proactive fix needed | 🔴 |
-| **Test Result** | WARNING | ✅ | PASS | ✅ |
-| **Policy Violations Fixed** | 4 | ✅ EXCLUDED | - | ✅ |
+| KPI | Current | Previous | Trend | Alert |
+|-----|---------|----------|-------|-------|
+| **Blocking Violations** | 14 | 0 | 🔴 REGRESSION | 🔴 CRITICAL |
+| **Warnings** | 102 | 691 | ✅ Improved | ✅ |
+| **Success Rate** | 99% (1997/2011) | 100% | 🟡 Slight decline | 🟡 |
+| **Test Result** | FAILURE | WARNING | 🔴 REGRESSION | 🔴 |
+| **Violation Type** | schedule.date_restriction (14) | N/A (0) | 🔴 NEW ISSUE | 🔴 |
+| **Registry Access Issues** | 401 errors persist | Allowlist applied | ⚠️ Unresolved | 🟡 |
 
-### What's Working ✅
-- **Zero Blocking Violations** - All components passing (691 checks pass)
-- **Build Quality:** 691 successful checks, 0 failures
-- **Trust Issues Resolved:** Buildah trust violations completely eliminated
-- **Policy Alignment:** 4 violations resolved via exclusions and allowlist updates
+### 🔴 CRITICAL: New Violation Category
 
-### What's Left - ADVISORY WARNINGS ⚠️
-- **691 Warnings** - Non-blocking policy advisories (mostly registry/attribution checks)
-- **🔴 CRITICAL: Hermetic attribution** - Becomes violation on **2026-10-01** (42 days)
-- **🟡 HIGH: Registry access errors** - 401 Unauthorized on registry.redhat.io (non-blocking due to allowlist)
-- **🟡 MEDIUM: Prefetch-input parameter** - Advisory on FBC dependency types
-- **🔴 ACTION REQUIRED:** Hermetic attribution fix needed before Oct 1 deadline
+**Violation Type:** `schedule.date_restriction`  
+**Count:** 14 instances  
+**Status:** BLOCKING TEST  
+**Impact:** All components affected by scheduling policy  
+
+### What Changed (Regression from 2026-08-20 to 2026-08-27)
+
+| Date | Status | Violations | Result | Issue |
+|------|--------|-----------|--------|-------|
+| 2026-08-20 (managed-t6gsz) | ✅ PASS | 0 | WARNING | All exclusions working |
+| 2026-08-27 (managed-vbt87) | ❌ FAIL | 14 | FAILURE | NEW: date_restriction violations |
+
+**What's Different?**
+- `schedule.date_restriction` violations didn't appear before
+- This suggests a new policy rule or date-based restriction was added/activated
+- Registry access warnings still present (401 errors not fully resolved)
+- Warnings reduced from 691 to 102 (simpler component set or fewer checks)
 
 ---
 
-## LATEST RUN: Warnings Escalating to Violations (2026-08-18 - managed-4qqmk)
+## REGRESSION: New Date Restriction Violations (2026-08-27 - managed-vbt87)
+
+**Latest Update:** 2026-08-27 (20:45 UTC)
+**Source:** `managed-vbt87-verify-conforma.log`
+**Result:** ❌ **FAILURE**
+**Violations:** 14 🔴 (NEW - was 0 on 2026-08-20)
+**Warnings:** 102 ⚠️ (Improved from 691, likely different component set)
+**Successes:** 1997 ✅
+**Component Count:** 16 evaluated
+**JIRA Story:** [VIRTDR-259 - Investigate and fix RHDR Date Restriction Violations](https://redhat.atlassian.net/browse/VIRTDR-259)
+
+### 🔴 CRITICAL: New Violation Type - schedule.date_restriction
+
+**Issue:** 14 instances of `schedule.date_restriction` violations  
+**Status:** Blocking the entire test (FAILURE)  
+**Root Cause:** DISCOVERED - Policy rule checks if release date is in `disallowed_dates` list
+
+**Key Discovery:**
+```
+Reason: 2026-08-27 is a disallowed date: 
+  - Holiday periods (Dec 19-31 in 2026, 2027, 2028, 2029)
+  - New Year's Day (2027-01-01)
+  - Thanksgiving period (Nov 25-29)
+  - Labor Day (2026-09-07)
+  - Current embargo: Aug 27-30, 2026
+  - Summer embargo: June 18-19, July 2-4, 2026
+
+Policy applies to: Release/production pipelines only
+Solution: Try again on a different day OR exclude rule from policy
+```
+
+**Why 2026-08-27 Failed:**
+- This date is in the policy's disallowed_dates list
+- The list includes holiday embargoes and specific date restrictions
+- Policy blocks ANY release/production pipeline run on these dates
+- This is NOT a configuration error - it's intentional policy
+
+**Affected Components (All 14 violations):**
+- rhdr-ramendr-console-4-22 (2 violations - amd64 + base)
+- rhdr-ramen-operator-base-image-4-22 (2 violations - amd64 + base)
+- rhdr-multicluster-operator-image-4-22 (2 violations - amd64 + base)
+- rhdr-multicluster-operator-bundle-4-22 (1 violation)
+- rhdr-hub-operator-bundle-4-22 (1 violation)
+- rhdr-csi-addons-sidecar-4-22 (2 violations - amd64 + base)
+- rhdr-csi-addons-operator-bundle-4-22 (1 violation)
+- rhdr-csi-addons-operator-4-22 (2 violations - amd64 + base)
+- rhdr-cluster-operator-bundle-4-22 (1 violation)
+
+### Registry Access Still Not Fully Resolved
+
+**Errors Observed (2026-08-27):**
+```
+failed to fetch image descriptor - HEAD https://registry.redhat.io/v2/rhdr/rhdr-csi-addons-rhel9-operator/manifests/sha256:73fb099b25d02195...
+  status code 401 Unauthorized
+
+failed to fetch image descriptor - HEAD https://registry.redhat.io/v2/rhdr/rhdr-csi-addons-sidecar-rhel9/manifests/sha256:147f9c20e86...
+  status code 401 Unauthorized
+
+failed to fetch image descriptor - HEAD https://registry.redhat.io/v2/rhdr/rhdr-cluster-rhel9-operator/manifests/sha256:7f3c4bf8...
+  status code 401 Unauthorized
+```
+
+**Count:** 6 registry access errors  
+**Images Affected:**
+- rhdr/rhdr-csi-addons-rhel9-operator
+- rhdr/rhdr-csi-addons-sidecar-rhel9
+- rhdr/rhdr-cluster-rhel9-operator
+- rhdr/rhdr-multicluster-rhel9-operator
+- rhdr/rhdr-hub-rhel9-operator
+- rhdr/rhdr-ramendr-console-rhel9
+
+**Status:** 
+- ⚠️ Allowlist updates applied on 2026-08-20 made these warnings non-blocking
+- 🔴 But test is now failing due to date_restriction, so these aren't tested against policies
+- Need to verify if allowlist is still in place
+
+### Warnings Breakdown (102 Total)
+
+| Category | Count | Type | Status |
+|----------|-------|------|--------|
+| base_image_registries.allowed_registries_provided | 2 | Advisory | Registry advisory |
+| cve.unpatched_cve_warnings | ~80+ | Advisory | CVE warnings |
+| test.no_failed_informative_tests | ~10-15 | Advisory | Test failures |
+| test.no_test_warnings | 2 | Advisory | Test warnings |
+| **Total** | **102** | Mixed | Advisory only |
+
+**Note:** 102 warnings is much lower than 691 from 2026-08-20, likely because:
+- Different components being tested (16 components here vs. full suite before)
+- Simpler component set (no FBC this time)
+- Or test stopped early due to violation failure
+
+### Comparison: 2026-08-20 vs 2026-08-27
+
+| Metric | 2026-08-20 (managed-t6gsz) | 2026-08-27 (managed-vbt87) | Change |
+|--------|--------------------------|--------------------------|--------|
+| **Test Result** | WARNING ✅ | FAILURE ❌ | 🔴 REGRESSION |
+| **Violations** | 0 | 14 | 🔴 +14 |
+| **Warnings** | 691 | 102 | ✅ -589 (different set) |
+| **Successes** | 691 | 1997 | ✅ +1306 |
+| **Primary Issue** | Registry access (non-blocking) | date_restriction (blocking) | 🔴 NEW ISSUE |
+
+---
+
+## Previous Status: BREAKTHROUGH (2026-08-20 - managed-t6gsz)
 
 **Latest Update:** 2026-08-18 (17:28 UTC)
 **Source:** `managed-4qqmk-verify-conforma.log`
@@ -146,6 +256,63 @@ attribution but was not processed by Hermeto.
 
 ### Recommended Remediation Priority
 
+#### 🔴 PHASE 0: URGENT - CRITICAL REGRESSION (Fix IMMEDIATELY)
+```
+🚨 SCHEDULE DATE RESTRICTION VIOLATIONS
+Status: BLOCKING TEST (14 violations)
+Deadline: Immediate (affects future releases)
+Effort: LOW (root cause identified, solution known)
+Impact: All releases blocked on disallowed dates
+
+ROOT CAUSE DISCOVERED ✅
+- Policy rule: schedule.date_restriction
+- Checks: Is release date in policy's disallowed_dates list?
+- Date failed: 2026-08-27 (in disallowed list)
+- Reason: Intentional embargo/holiday blocking (NOT configuration error)
+- Solution: Either (1) Run on allowed date, or (2) Add exemption to policy
+
+🔴 ACTION ITEMS (Choose ONE solution):
+
+SOLUTION A: QUICK FIX - Add Exemption (Recommended for continued testing)
+  Add to Conforma policy configuration \`exclude\` section:
+  - schedule.date_restriction
+  
+  This makes the rule non-blocking for all components.
+  Effort: 5 minutes
+  Risk: Low (explicit policy decision)
+  Use when: Need to test on disallowed dates
+
+SOLUTION B: TIMING FIX - Run on Allowed Date (Production releases)
+  Wait until after 2026-08-30 to run releases (next allowed date)
+  
+  Allowed dates after Aug 30:
+  - 2026-08-31 and beyond (until next embargo)
+  
+  Effort: None (just reschedule)
+  Risk: None
+  Use when: Production release timing is flexible
+
+SOLUTION C: POLICY REVIEW - Investigate Disallowed Dates
+  Verify if 2026-08-27 to 2026-08-30 embargo is:
+  1. Intentional (correct policy)
+  2. Configuration error (need to remove dates)
+  3. Component-specific (only apply to certain teams)
+  
+  Effort: 1-2 hours investigation
+  Risk: Medium (might need policy team coordination)
+  Use when: Dates seem incorrect
+
+📋 IMPLEMENTATION STEPS:
+1. Choose solution (A, B, or C)
+2. For A: Update policy, re-run test
+3. For B: Schedule test for 2026-08-31 or later
+4. For C: Investigate and validate with Konflux team
+5. Update VIOLATIONS_ANALYSIS.md with resolution
+6. Create follow-up if policy changes needed
+
+🔗 JIRA Story: VIRTDR-259 - Investigate and fix RHDR Date Restriction Violations
+```
+
 #### PHASE 1: CRITICAL (Fix by 2026-09-18 - 30 days)
 ```
 🔴 HERMETIC ATTRIBUTION FIX
@@ -190,6 +357,25 @@ Review failing informative tests:
 - deprecated-image-check (Warning on deprecated base image)
 
 Each can be investigated and fixed independently.
+```
+
+#### PHASE 4: MEDIUM - Registry Access Investigation
+```
+🟡 REGISTRY ACCESS FAILURES (Allowlist not fully effective)
+Status: 401 Unauthorized errors still appearing
+Count: 6 affected registries
+Impact: Non-blocking but indicates incomplete solution
+
+Issue: 
+- Allowlist updates applied 2026-08-20 made these warnings non-blocking
+- But 401 errors still appearing in 2026-08-27 logs
+- Suggests allowlist may need additional registries or different configuration
+
+Investigation:
+1. Verify allowlist updates still in place (not reverted)
+2. Check if new registries need to be added
+3. Review registry.redhat.io access configuration
+4. May need credential/token updates in CI environment
 ```
 
 ---

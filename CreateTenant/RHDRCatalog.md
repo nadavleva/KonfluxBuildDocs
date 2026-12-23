@@ -1,9 +1,9 @@
 # Building the RHDR FBC Catalog for Version 4.22
 
-**Document Version:** 1.2  
+**Document Version:** 1.3  
 **Date Created:** June 1, 2026  
-**Last Updated:** July 7, 2026 — RHODF FBC pattern; `rhdr-fbc-4-22`; implementation branches ready  
-**Status:** Reference Implementation Guide  
+**Last Updated:** December 23, 2026 — reconciled with the checked-in `rhdr/rhdr-catalog` repository  
+**Status:** Reference guide; the current-state section below is authoritative for the implemented catalog  
 **Related Documents:** [RHDRFBCApplicationGitOps.md](./RHDRFBCApplicationGitOps.md), [TENANT_NAMING_AND_FORK_STRATEGY.md](../TENANT_NAMING_AND_FORK_STRATEGY.md), [ConstraintFileStages.md](./ConstraintFileStages.md)  
 **JIRA Story:** [VIRTDR-141](https://redhat.atlassian.net/browse/VIRTDR-141)  
 **Konflux Tenant:** `rhdr-tenant` namespace  
@@ -21,6 +21,76 @@ This guide describes how to build the Filesystem-based Catalog (FBC) for Red Hat
 - ✅ Define the FBC repository structure in `rhdr-fbc`
 - ✅ Build the catalog image through Konflux CI/CD
 - ✅ Make RHDR operators discoverable and installable via OLM
+
+## Current implementation (verified December 23, 2026)
+
+The implementation in `~/workspace/RamenDRStandAlone/rhdr/rhdr-catalog` is the source of truth for the catalog contents. It is a versioned FBC repository, not the older single `catalog.json`/imperative build shown in some of the legacy sections below.
+
+The checked-in `v4.22/catalog/` contains exactly four OLM packages and one bundle entry per package:
+
+| OLM package | Bundle currently in the catalog | Bundle image digest |
+|---|---|---|
+| `rhdr-hub-operator` | `4.22.0-86.stable` | `2118b88e8b800eca2f9711e10d6e88dea9ec0af578c6641931a845c30aa60208` |
+| `rhdr-cluster-operator` | `4.22.0-86.stable` | `50e98f1827219dada506336c2014f82d92e186a37ac5f0c36232f87535dca8a5` |
+| `rhdr-multicluster-operator` | `4.22.0-87.keytype` | `3de3f929f9ecd8eb0bbb52d07b7948548dd22775a57134c227477cf2624c45b2` |
+| `rhdr-csi-addons-operator` | `4.22.0-82.stable` | `2106cb5b405ac7a76dbee3e7d7f90b647524266454345499fdaed6c4e9ebee49` |
+
+The catalog bundle JSON uses production-style pullspecs (`registry.redhat.io/rhdr/...`) with digests. The repository generates these from the four Konflux BUILD bundle images in `bundle-images.env`; it does not generate catalog JSON in the Konflux FBC pipeline. The normal refresh is:
+
+```bash
+cd ~/workspace/RamenDRStandAlone/rhdr/rhdr-catalog
+make update-digests-staging
+make validate
+make build
+```
+
+The checked-in catalog is newer than the optional tag hints in `bundle-tags.env`: that file still lists the multicluster bundle as `v4.22.0-84`, while the catalog and bundle manifest contain `v4.22.0-87.keytype`. When reporting or installing the current build, use the catalog JSON and its digests; refresh the tag hint before using the digest-fetch workflow.
+
+### Images represented by the current catalog
+
+The four bundle images are the catalog entries. Their `relatedImages` are the runtime images that must also be available (or mirrored) when installing from the catalog:
+
+| Role | Current production pullspec |
+|---|---|
+| Hub bundle | `registry.redhat.io/rhdr/rhdr-hub-operator-bundle@sha256:2118b88e8b800eca2f9711e10d6e88dea9ec0af578c6641931a845c30aa60208` |
+| Cluster bundle | `registry.redhat.io/rhdr/rhdr-cluster-operator-bundle@sha256:50e98f1827219dada506336c2014f82d92e186a37ac5f0c36232f87535dca8a5` |
+| Multicluster bundle | `registry.redhat.io/rhdr/rhdr-multicluster-operator-bundle@sha256:3de3f929f9ecd8eb0bbb52d07b7948548dd22775a57134c227477cf2624c45b2` |
+| CSI Addons bundle | `registry.redhat.io/rhdr/rhdr-csi-addons-operator-bundle@sha256:2106cb5b405ac7a76dbee3e7d7f90b647524266454345499fdaed6c4e9ebee49` |
+| Hub operator runtime | `registry.redhat.io/rhdr/rhdr-hub-rhel9-operator@sha256:7f3c4bf8bb177cd6aa54df7554cb29ed970d461fc1ba1c6d6a1ba8abbdcc0c95` |
+| Cluster operator runtime | `registry.redhat.io/rhdr/rhdr-cluster-rhel9-operator@sha256:7f3c4bf8bb177cd6aa54df7554cb29ed970d461fc1ba1c6d6a1ba8abbdcc0c95` |
+| Multicluster operator runtime | `registry.redhat.io/rhdr/rhdr-multicluster-rhel9-operator@sha256:f79222faa29714d45dfa5be8aae4f31bc5d1a4d14cd4c719fcb2a6867a9eac20` |
+| Multicluster console | `registry.redhat.io/rhdr/rhdr-ramendr-console-rhel9@sha256:ed3c84756d8f31bd00cc0372eeadefa98279a539c08975227aff5a26bc5da474` |
+| CSI Addons operator runtime | `registry.redhat.io/rhdr/rhdr-csi-addons-rhel9-operator@sha256:73fb099b25d02195ee95ff97d94de7cfe75c313f1e3dcf2acb6f6a622870deeb` |
+| CSI Addons sidecar | `registry.redhat.io/rhdr/rhdr-csi-addons-sidecar-rhel9@sha256:147f9c20e86aecb59eefcf26fd79395193e7c8ea01ca6120df4cb271655f675e` |
+| Common RBAC proxy | `registry.redhat.io/openshift4/ose-kube-rbac-proxy-rhel9@sha256:661b6e017e8ed1824dae6d44e20e624bce7b26f4756f1357456c03d99f354113` |
+
+The nine-component `rhdr-4-22` release table below describes the broader release application; it is not a complete list of images embedded in the four catalog bundles. In particular, the catalog currently proves that the console and CSI sidecar are runtime dependencies even though neither is an OLM package of its own.
+
+### IIB release and QE delivery
+
+The catalog image built by `rhdr-fbc-4-22` is not the final image that QE installs. The `rhdr-fbc-4-22-stage` FBC release runs the `fbc-release` pipeline, which produces an **IIB index image**. QE uses that index through a `CatalogSource`; it also needs the bundle and related operator images referenced by the index.
+
+The complete operational procedure is maintained in [`rhdr/rhdr-catalog/docs/QE-DELIVERY.md`](../../rhdr/rhdr-catalog/docs/QE-DELIVERY.md). The essential flow is:
+
+1. Wait for a successful `rhdr-fbc-4-22-stage` release.
+2. Find the released IIB image from the Release status:
+
+   ```bash
+   oc get release -n rhdr-tenant \\
+     -l appstudio.openshift.io/application=rhdr-fbc-4-22 \\
+     --sort-by=.metadata.creationTimestamp | tail -1
+
+   oc get release <release-name> -n rhdr-tenant -o json | \\
+     jq -r '.status.artifacts.index_image["v4.22"].index_image_resolved // .status.artifacts.components[0].index_image_resolved'
+   ```
+
+3. For QE with registry-proxy/VPN access, create a `CatalogSource` pointing at that IIB pullspec.
+4. For QE without VPN access, run `make prepare-qe-delivery-mirror` in `rhdr-catalog`. This mirrors the IIB index and all staging bundle/related images to `quay.io/openshift-virtualization-dr/rhdr-mirror`, then generates the required IDMS and CatalogSource YAML.
+5. Apply IDMS before the CatalogSource, then verify the four packages appear in OperatorHub.
+
+Do not substitute the FBC build output, an individual bundle image, or a tag-only mirror for the IIB index. OLM installs from the CatalogSource, while the IDMS/mirror must preserve the exact digests referenced by the index and CSVs.
+
+> **Legacy sections:** The remainder of this document retains historical planning and imperative examples for context. Where they conflict with the current repository, use `rhdr-catalog/README.md`, its `Makefile`, `image-mappings.env`, `bundle-images.env`, and the current-state section above.
 
 ---
 
@@ -186,7 +256,7 @@ RHDR uses **two Konflux applications** and **two RPAs**:
 
 Do **not** add the FBC component to `rhdr-4-22.yaml`. Follow the step-by-step guide in **[RHDRFBCApplicationGitOps.md](./RHDRFBCApplicationGitOps.md)** (Konflux Help–aligned):
 
-1. Create GitLab repo `rh-ocp-dr/rhdr-catalog` with `v4.22/catalog.json` and `catalog.Dockerfile`
+1. Create GitLab repo `rh-ocp-dr/rhdr-catalog` with `v4.22/catalog/`, `v4.22/catalog.Dockerfile`, and the Konflux `.tekton/` definitions
 2. Add `fbc-fragments/4-22/fbc-4-22.yaml` (Application, Component, ITS, ReleasePlan)
 3. Add `fbc-rhdr-stage` EnterpriseContractPolicy (`registry.stage.redhat.io/` for OLM bundle refs)
 4. Add `rhdr-fbc-4-22-stage` ReleasePlanAdmission with 4 `allowedPackages`
@@ -1273,6 +1343,6 @@ oc logs -f pipelinerun/rhdr-fbc-catalog-4-22-build-<timestamp> -n rhdr-tenant
 
 ---
 
-**Document Status:** ✅ Complete  
-**Last Updated:** July 7, 2026 — Konflux Help FBC steps; 9 release components / 4 FBC packages; `rhdr-fbc-4-22` naming
+**Document Status:** ✅ Current-state catalog verified; legacy walkthroughs retained for reference  
+**Last Updated:** December 23, 2026 — reconciled with `rhdr/rhdr-catalog` bundle JSON, image mappings, and related images
 **Next Review:** After RHDR 4.22 release completion

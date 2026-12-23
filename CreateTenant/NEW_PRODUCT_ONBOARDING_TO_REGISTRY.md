@@ -1,21 +1,19 @@
 # New Product Onboarding: Source to `registry.redhat.io`
 
 **Status:** End-to-end reference runbook  
-**Audience:** Product, release engineering, operator, and security teams  
-**Scope:** A new Konflux product with container images, OLM operator bundles, an FBC catalog, an IIB index, staging release, and production release  
+**Audience:** Product, release engineering, platform, QE, and security teams
+**Scope:** A new product/team onboarding path for one standalone container image, from product registration and Konflux tenant creation through Pyxis/Cicada, staging, and production release
 **Last updated:** December 23, 2026
 
 This document connects the separate onboarding documents into one sequence. It is a planning and implementation guide; the referenced platform repositories and release-service schemas remain authoritative when they change.
 
 ## 1. Overview and outcome
 
-At completion, the product has:
+At completion, the standalone-image product has:
 
 - registered product/security metadata and an onboarded delivery team;
 - Pyxis repositories in `registry.stage.redhat.io` and `registry.redhat.io`;
-- Konflux components that build application images and OLM bundles;
-- a validated FBC catalog containing the intended operator packages;
-- an IIB index produced by the FBC release pipeline;
+- a Konflux Component that builds and attests the image;
 - a staging release usable by QE; and
 - an approved production release publishing images to `registry.redhat.io`.
 
@@ -23,10 +21,15 @@ The release path depends on the artifact being delivered:
 
 ```mermaid
 flowchart TD
-    SRC[Source repository] --> BUILD[Konflux component build]
+    TEAM[Team and product registration] --> TENANT[Konflux tenant via GitOps]
+    TENANT --> SRC[Source repository and Konflux Component]
+    SRC --> BUILD[Konflux component build]
     BUILD --> QUAY[Quay BUILD image]
-    QUAY --> ADV[rh-advisories container release]
+    QUAY --> PIPE{Approved release pipeline}
+    PIPE --> ADV[rh-advisories]
+    PIPE --> PUSH[rh-push-to-registry-redhat-io]
     ADV --> STAGE[registry.stage.redhat.io]
+    PUSH --> STAGE
     STAGE --> PROD[Production approval]
     PROD --> REDHAT[registry.redhat.io]
 
@@ -37,7 +40,7 @@ flowchart TD
     OLM --> QE[QE operator installation]
 ```
 
-For a standalone image, the path ends after the container release. FBC and IIB are only needed when the product must be installed as an OLM operator through OperatorHub.
+For a standalone image, the path ends after the container release. FBC and IIB are only needed when the product must be installed as an OLM operator through OperatorHub; that work is isolated in the optional appendix.
 
 The build registry, staging registry, production registry, FBC catalog image, and IIB index are different artifacts and must not be treated as interchangeable.
 
@@ -61,6 +64,21 @@ Production approval
 registry.redhat.io
 ```
 
+The build itself must be represented by a Konflux Component. An existing GitHub Actions build that pushes to Quay is not automatically a Red Hat registry release; for the managed Red Hat path, the image build and its release metadata must be visible to Konflux.
+
+### Choose the container release pipeline
+
+There are two supported release patterns. Confirm the correct pattern, product metadata, and pipeline revision with Release Engineering before creating the RPA.
+
+| Pipeline | Use when | Product/security implications |
+|---|---|---|
+| `rh-advisories` | Customer-facing, advisory/errata-backed, or normal GA product content | Standard product release path; requires advisory metadata, ProdSec stream/CPE, SBOM/Atlas integration, and the full production compliance/review flow |
+| `rh-push-to-registry-redhat-io` | Internal/development content or an image that does not need an advisory, where Release Engineering approves direct registry publication | Lighter path; does not create an advisory and does not use the advisory release-notes section, but still requires Pyxis, Konflux, RPA, Enterprise Contract, registry permissions, and staging/production approval |
+
+For internal or development-only images, Release Engineering may direct the team to use the shared Employee SKU engineering ID `1037` with `rh-push-to-registry-redhat-io`. This is not a universal bypass: confirm that the image qualifies, that the SKU is still valid, and that the target registry/repository is approved. Do not use `1037` for customer-facing product content without explicit Release Engineering and Product Security direction.
+
+The pipeline choice is a release-policy decision, not a way to avoid security requirements. In both cases, the image must pass the applicable Enterprise Contract policy, and production must have the required vulnerability scanning, registry access, approvals, and traceability. The direct-push pipeline avoids advisory/CPE work only when Release Engineering confirms that advisory management is not required.
+
 This path does not require:
 
 - an OLM operator bundle;
@@ -75,15 +93,96 @@ It still requires:
 - a Konflux Component and successful build;
 - staging and production ReleasePlanAdmission mappings;
 - applicable Enterprise Contract and security validation;
-- Snyk scanning for production;
-- Jira vulnerability-ticket fields configured for ProdSec; and
+- Snyk scanning for production where required by the selected production policy;
+- Jira vulnerability-ticket fields configured for ProdSec when the product is subject to ProdSec vulnerability management; and
 - production release approval.
 
-For development or internal testing, the Quay BUILD image can be used directly. To publish to `registry.stage.redhat.io` or `registry.redhat.io`, use the managed `rh-advisories` release pipeline. Direct `podman push` is not the normal supported product-release path for Red Hat registries.
+For development or internal testing, the Quay BUILD image can be used directly. To publish to `registry.stage.redhat.io` or `registry.redhat.io`, use the approved managed release pipeline. Direct `podman push` is not the normal supported product-release path for Red Hat registries.
 
-For the full procedure, continue with the sections below. Start at [Phase 2: Define the product and container repositories](#phase-2-define-the-product-and-container-repositories) for a single image, or follow every phase when creating an operator product.
+### Minimum standalone-image path
 
-## 3. Required inputs for the full onboarding path
+The minimum implementation is:
+
+1. Register the image repository in Pyxis.
+2. Onboard the Konflux tenant and create an Application/Component pointing to the source repository.
+3. Build and attest the image in Konflux; record the immutable BUILD digest.
+4. Create an RPA using the pipeline approved for the image (`rh-advisories` or `rh-push-to-registry-redhat-io`).
+5. Create the tenant-side ReleasePlan that points the Application at the RPA.
+6. Pass the applicable Enterprise Contract and release checks.
+7. Release to `registry.stage.redhat.io` and validate with Red Hat QE.
+8. For production, complete the selected pipeline’s approvals and release to `registry.redhat.io`.
+
+The full product/CPE/ProdSec path is required when the image is customer-facing, advisory-backed, or otherwise classified as product content. For an internal image using `rh-push-to-registry-redhat-io`, the RPA and policy may use the lighter approved metadata, but the exact requirements must come from Release Engineering.
+
+### Effort and review-cycle expectation
+
+Do not use the standalone-image estimate for an operator product. They are materially different onboarding scopes:
+
+| Scope | Includes | Realistic elapsed estimate | Active engineering effort |
+|---|---|---:|---:|
+| Standalone image, existing onboarded product/tenant | Konflux image build, Pyxis mapping, RPA, Enterprise Contract, staging, and production registry release | **~3–6 weeks** | **~1–2 weeks**, plus reviews and validation |
+| Standalone image, new product/team onboarding | Tenant, Pyxis, security, Jira, Snyk, RPA/ECP, staging, and production approval | **~6–12 weeks** | **~2–4 weeks**, plus review queues and external dependencies |
+| Full operator product | Images, OLM bundles, FBC catalog, IIB index, OLM/CatalogSource integration, end-to-end staging validation, and production release | **~2–3 months** | Significant engineering, debugging, and cross-team coordination |
+
+`storage-cert-harness` currently has **none of the onboarding prerequisites**: no Konflux tenant, no onboarded delivery team, no product/engineering ID, no registered Red Hat product/Pyxis product definition, and no ProdSec/security setup. The existing-product estimate does not apply. Even if it uses the lighter approved `rh-push-to-registry-redhat-io` pipeline, plan it as new product/team onboarding: approximately **6–12 weeks elapsed**, subject to team and tenant creation, product-ID assignment, Pyxis, Release Engineering, security, staging, and production approval queues.
+
+#### Standalone-image planning breakdown
+
+These ranges are approximate elapsed time per workstream. Several can run in parallel, so they should not simply be added together:
+
+| Workstream | Typical elapsed time | Main dependency or gate |
+|---|---:|---|
+| Product registration and engineering-ID assignment | **1–4+ weeks** | Product management/PMM and Release Engineering approval; required metadata before product release configuration |
+| Delivery-team onboarding and access | **1–3 weeks** | Team ID, GitLab/release-data access, Konflux roles, and named owners |
+| Konflux tenant request and GitOps onboarding | **1–3 weeks** | Platform-team review, namespace/RBAC sync, Quay and service-account setup |
+| Pyxis/product repository registration | **1–3 weeks** | Pyxis/Cicada MR review, CODEOWNERS approval, registry provisioning and staging propagation |
+| ProdSec stream/CPE registration | **2–6+ weeks** | Product Security response and `product-definitions` MR; required for advisory-backed production content |
+| Jira vulnerability workspace setup | **1–4 weeks** | Jira admin/service-ticket work and ProdSec test-ticket validation |
+| Snyk/SAST onboarding | **1–4 weeks** | License/API credential, secret setup, pipeline access, and successful non-skipped scan |
+| Konflux Component and first successful build | **1–2 weeks** | Pipeline configuration, permissions, attestation, and build debugging |
+| RPA, ECP, and tenant ReleasePlan | **1–3 weeks** | Release Engineering, ProdSec, and CODEOWNERS review |
+| Staging release and QE validation | **1–2 weeks** | VPN/registry access, credentials, image availability, and test results |
+| Production release approval | **1–3 weeks** | Final compliance evidence, approvals, release window, and registry publication |
+
+For a new product, the longest critical path is usually tenant/Pyxis onboarding plus security and release-policy approvals—not the container build itself. A direct-push/internal pipeline may reduce advisory-specific work, but it does not remove tenant, Pyxis, RPA, Enterprise Contract, registry, review, or staging gates. Confirm the applicable ProdSec, Jira, and Snyk requirements with Release Engineering rather than assuming they are waived.
+
+The previously cited “about one week” estimate should not be used for end-to-end onboarding. That figure may represent only hands-on configuration or a support-ticket window, assuming that the product/engineering ID, team, security metadata, repository access, tenant access, and reviewers already exist. It does not include the full approval flow for a new product such as `storage-cert-harness`.
+
+For a new standalone product, the usual critical sequence is:
+
+```text
+Product registration / engineering-ID assignment
+        ↓
+Team and Konflux tenant onboarding
+        ↓
+Pyxis repository-definition MR and registry provisioning
+        ↓
+RPA / ECP / ReleasePlan MR review
+        ↓
+First Konflux build and staging release
+        ↓
+QE and security validation
+        ↓
+Production promotion approval
+```
+
+Some work can run in parallel, but the queue time compounds because the RPA normally cannot be validated against a repository that has not been registered, staging cannot be validated before the release configuration is merged, and production promotion cannot begin before staging evidence is accepted. There is no general fast lane that bypasses these core registry, compliance, and approval requirements.
+
+The full-operator estimate reflects the practical RHDR experience and should be used for planning. Time is commonly spent on:
+
+- FBC package, channel, and upgrade-graph configuration;
+- IIB/FBC release pipeline setup and troubleshooting;
+- OLM installation and CatalogSource validation;
+- staging validation of the complete image/catalog/operator chain;
+- repeated Release Engineering, ProdSec, and operator-foundry reviews;
+- security, registry, and Jira integration issues; and
+- learning Konflux, Tekton, FBC, and release-data conventions when the team is new to them.
+
+These are planning ranges, not service-level commitments. Review queues, missing permissions, failed validation, product-security registration, and changes discovered during staging can extend either timeline—especially the full operator path.
+
+For the standalone-image procedure, continue with Phase 1 through Phase 6. The operator/FBC/IIB work is intentionally excluded from that flow and begins only in the optional appendix.
+
+## 3. Required inputs for new standalone-product onboarding
 
 Collect these before opening implementation MRs:
 
@@ -96,7 +195,7 @@ Collect these before opening implementation MRs:
 | Product contacts | Doc Owner, Image Owner, Product Manager | Product team |
 | Git repositories | controller, bundle, UI, catalog repositories | Engineering |
 | Component inventory | controllers, bundles, sidecars, base images, console | Engineering |
-| OLM package/channel plan | package names and `stable-<version>` channels | Operator team |
+| OLM package/channel plan | Only if the product will later be delivered as an operator | Operator team |
 | Target registries and repository names | `registry.redhat.io/<namespace>/<image>` | Release engineering |
 | Release policy | Tech Preview, GA, subscriptions, terms | Product/release team |
 
@@ -139,7 +238,7 @@ At minimum, collect and publish the following before release:
 
 For Tech Preview, unresolved items must be explicitly labeled with an owner and target date. For GA, replace placeholders and team-DL-only ownership with approved named contacts and published support paths.
 
-## Phase 1: Product Security and team onboarding
+## Phase 1: Product, team, security, and Konflux onboarding
 
 ### 1. Register the product stream
 
@@ -379,69 +478,42 @@ Verify that:
 
 Repository creation is normally completed through a Pyxis/Cicada MR. It is not performed by the Konflux build itself.
 
-## Phase 3: Build the images and operator bundles
+## Phase 3: Build the standalone image
 
-### 6. Prepare source repositories
+### 6. Prepare the image source repository
 
-For each component repository, provide the source, Dockerfile/container definition, Konflux pipeline configuration, and branch/version convention. For each operator bundle, provide:
-
-```text
-bundle/
-├── manifests/
-│   ├── <operator>.clusterserviceversion.yaml
-│   └── <owned-crd>.yaml
-└── metadata/
-    └── annotations.yaml
-```
-
-The CSV must contain:
-
-- the final OLM package and CSV names;
-- supported install modes and owned CRDs;
-- the correct channel and version;
-- controller and other `relatedImages` with immutable digests when required;
-- subscription/license/feature metadata; and
-- dependencies on other OLM packages where applicable.
-
-Keep package names consistent across:
+Provide the source repository, Dockerfile/container definition, Konflux pipeline configuration, and branch/version convention. The image should be reproducible from a reviewed Git revision and must not depend on a developer workstation build.
 
 ```text
-CSV metadata.name / packageName
-FBC package.json
-FBC channel entry
-FBC RPA allowedPackages
+<image-repository>/
+├── Dockerfile or Containerfile
+├── .tekton/                         # Konflux PAC/build definitions
+└── source/
 ```
 
-### 7. Build and validate component images
+For an existing GitHub Actions image, identify the equivalent Konflux build inputs and move or reproduce the build in a Konflux Component. A successful Quay push from GitHub Actions alone is not evidence that the image is eligible for managed Red Hat registry release.
 
-Build each controller, bundle, and runtime image through Konflux. Confirm that successful builds produce immutable BUILD pullspecs and that the bundle CSV references the intended image digests.
+### 7. Build and attest the image
 
-For every bundle, validate at minimum:
+Build the Component through Konflux and verify the resulting immutable Quay BUILD image, SBOM/attestations, and image digest. Record the digest for the release request.
+
+At minimum, verify:
 
 ```bash
-opm validate bundle/
-operator-sdk bundle validate ./bundle
+skopeo inspect docker://quay.io/<konflux-org>/<product>/<image>@sha256:<digest>
+oc get component <component-name> -n <product>-tenant
+oc get snapshot -n <product>-tenant
 ```
 
-Use the repository’s supported validation commands where they differ. Check the rendered bundle rather than only the source YAML.
-
-Record the successful BUILD image digests. The catalog should consume digests, not floating tags.
+The standalone path has no CSV, OLM package, bundle, FBC catalog, or IIB artifact. Those requirements apply only to the optional operator appendix below.
 
 ## Phase 4: Configure Konflux release orchestration
 
-### 8. Create the tenant application and components
+### 8. Create the tenant application and Component
 
-In `konflux-release-data`, create the product application and one Component for each buildable artifact. A typical application contains:
+In `konflux-release-data`, create the product Application and one Component for the standalone image. The Component must point to the reviewed Git repository, revision, context, Dockerfile, and approved build pipeline.
 
-- controller components;
-- operator bundle components;
-- sidecars and base images;
-- console/UI images; and
-- a separate FBC catalog application/component.
-
-Keep the FBC catalog in a separate application from the container release application. The container application publishes product images; the FBC application builds and releases the operator index.
-
-Use [WORKSPACE_SETUP_GUIDE.md](../WORKSPACE_SETUP_GUIDE.md) for general component concepts and [RHDRFBCApplicationGitOps.md](./RHDRFBCApplicationGitOps.md) for the FBC GitOps pattern.
+Use [WORKSPACE_SETUP_GUIDE.md](../WORKSPACE_SETUP_GUIDE.md) for Application/Component registration. The FBC application is not part of this standalone flow.
 
 ### 9. Add constraints and Enterprise Contract policies
 
@@ -484,7 +556,78 @@ spec:
 
 Create the production RPA separately. It must use the production policy, production intention, and `registry.redhat.io` repository mappings. Do not merge staging and production RPAs.
 
-## Phase 5: Build the FBC catalog
+Set the RPA pipeline to the approved choice from [Choose the container release pipeline](#choose-the-container-release-pipeline):
+
+```yaml
+spec:
+  pipeline:
+    pipelineRef:
+      resolver: git
+      # Use the current release-service-catalog path and revision.
+      # Select one of:
+      #   rh-advisories
+      #   rh-push-to-registry-redhat-io
+```
+
+The exact `pipelineRef` path, revision, service account, and required parameters are release-service configuration and can change. Copy them from a current approved RPA using the same pipeline; do not invent a path from the pipeline name alone.
+
+### Create the tenant-side ReleasePlan
+
+The RPA is not sufficient by itself. In the tenant’s GitOps configuration, create a `ReleasePlan` that references the product Application and the selected RPA name. The Application must carry the release-plan admission label expected by the release service, for example:
+
+```yaml
+metadata:
+  labels:
+    release.appstudio.openshift.io/releasePlanAdmission: <product>-<version>-stage
+```
+
+Create a separate production ReleasePlan pointing to the production RPA. Run the tenant manifest generator, commit the generated output, and verify that the ReleasePlan is synchronized in the tenant namespace before requesting a release.
+
+For the RHDR-specific source paths and the distinction between tenant ReleasePlans and product-side RPAs, see [RHDRReleasePlanAdmissionRequirements.md](./RHDRReleasePlanAdmissionRequirements.md) and [RHDRReleasePlanAndAdmissionImplementation.md](./RHDRReleasePlanAndAdmissionImplementation.md).
+
+## Phase 5: Release and validate the standalone image in staging
+
+After the staging RPA, ECP, and tenant ReleasePlan are merged and synchronized:
+
+1. Trigger or approve the staging Release for the Application.
+2. Confirm the image is published to `registry.stage.redhat.io/<product>/<image>`.
+3. Validate the image by immutable digest, not only by tag.
+4. Run the product’s QE smoke, compatibility, and security tests.
+5. Record the Snapshot, Release, digest, test results, and defects.
+
+Red Hat QE normally accesses `registry.stage.redhat.io` through Red Hat VPN/proxy and credentials. A no-VPN QE team must use the approved mirror/IDMS process; this is a container-image handoff, not an FBC/IIB CatalogSource flow.
+
+```bash
+skopeo inspect docker://registry.stage.redhat.io/<product>/<image>@sha256:<digest>
+```
+
+Do not request production promotion until staging evidence is accepted by the product/QE and release owners.
+
+## Phase 6: Promote the standalone image to production
+
+Before production promotion, verify:
+
+- the selected pipeline is approved (`rh-advisories` or `rh-push-to-registry-redhat-io`);
+- product/team/engineering-ID metadata is complete;
+- Pyxis production repository exists;
+- production RPA, ECP, and tenant ReleasePlan are merged and synchronized;
+- required ProdSec, Jira, Snyk, and compliance gates have passed or an explicit policy exception exists;
+- staging QE evidence and release notes are complete; and
+- Release Engineering and product owners approved promotion.
+
+After release, verify the exact digest:
+
+```bash
+skopeo inspect docker://registry.redhat.io/<product>/<image>@sha256:<digest>
+```
+
+Archive the production pullspec, digest, Release object, approvals, security results, and documentation link.
+
+## Optional appendix: operator, FBC, IIB, and OperatorHub delivery
+
+The following sections are not part of the standalone-image path. Use them only when the image is being delivered as an installable OLM operator through OperatorHub.
+
+## Appendix Phase 1: Build the FBC catalog
 
 ### 11. Create the catalog repository
 
@@ -557,7 +700,7 @@ spec:
 
 Add build nudges from the bundle Components if the platform configuration requires the FBC to rebuild after bundle updates. Confirm the PAC triggers include catalog and IDMS changes.
 
-## Phase 6: Release the catalog to IIB
+## Appendix Phase 2: Release the catalog to IIB
 
 ### 14. Create the FBC release configuration
 
@@ -597,7 +740,7 @@ oc get release <release-name> -n <product>-tenant -o json | \
 
 Verify that the index exposes the expected packages and that its bundle/related image references resolve to the intended stage images.
 
-## Phase 7: QE staging validation
+## Appendix Phase 3: QE validation for an IIB operator index
 
 For a Red Hat QE cluster with Red Hat network/VPN access, proxy configuration, and staging credentials, create a CatalogSource using the released IIB pullspec and install the operators from OperatorHub. The cluster also needs credentials to pull the referenced staging bundle and runtime images.
 
@@ -623,7 +766,7 @@ oc get csv -A | grep <product>
 
 Follow [`rhdr-catalog/docs/QE-DELIVERY.md`](../../rhdr/rhdr-catalog/docs/QE-DELIVERY.md) for the complete mirror and troubleshooting procedure.
 
-## Phase 8: Production release to `registry.redhat.io`
+## Appendix Phase 4: Production release of operator content
 
 Production release requires separate approval and policy gates. Before triggering it, confirm:
 
@@ -658,24 +801,26 @@ skopeo inspect docker://registry.redhat.io/<product>/<image>@sha256:<digest>
 
 For an operator product, verify both a bundle and every runtime image referenced by its CSV. Verify the production IIB/index artifact separately from the individual image release.
 
-## Completion checklist
+## Standalone-image completion checklist
 
 ### Product and security
 
-- [ ] Product stream/CPE registered with Product Security.
+- [ ] Product name, release level, product/engineering ID, and team ID are approved.
+- [ ] Product stream/CPE is registered when using `rh-advisories` or otherwise required by the product policy.
 - [ ] Product Jira project has the `Vulnerability` issue type and all required security fields.
 - [ ] ProdSec can create and populate a test vulnerability ticket in the product project.
 - [ ] Product/team registered with the approved Red Hat Snyk/SAST service.
 - [ ] `SAST_SNYK_LICENSE_KEY` or the current approved equivalent is available to production pipelines.
 - [ ] A representative production-mode PipelineRun completes Snyk without a skipped-test exception.
 - [ ] Product definition merged.
+- [ ] Cicada/team onboarding is complete.
+- [ ] Konflux tenant exists through `tenants-config` GitOps and ArgoCD synchronization.
 - [ ] Team onboarding, contacts, permissions, and service accounts confirmed.
 
-### Images and operators
+### Image build
 
-- [ ] Every controller/runtime image builds in Konflux.
-- [ ] Every operator bundle validates.
-- [ ] CSV package names, channels, dependencies, and `relatedImages` are correct.
+- [ ] Standalone image Component points to the reviewed source and Dockerfile.
+- [ ] Image builds and is attested in Konflux.
 - [ ] BUILD digests are recorded and reproducible.
 
 ### Registry and release configuration
@@ -683,24 +828,25 @@ For an operator product, verify both a bundle and every runtime image referenced
 - [ ] Pyxis staging repositories exist.
 - [ ] Pyxis production repositories exist.
 - [ ] Constraints and staging/production Enterprise Contract policies are merged.
+- [ ] Release pipeline selected: `rh-advisories` or approved `rh-push-to-registry-redhat-io`.
+- [ ] If using the direct-push pipeline, Release Engineering confirmed the image qualifies and the correct engineering/product ID (including Employee SKU `1037` where applicable).
 - [ ] Container staging and production RPAs are configured.
-- [ ] FBC application, component, PAC, FBC RPA, and ReleasePlan are configured.
+- [ ] Tenant-side staging and production ReleasePlans point to the correct RPAs.
+- [ ] No FBC/IIB/CatalogSource work is required for this standalone image.
 
-### Catalog and IIB
+### Staging and production
 
-- [ ] Catalog contains only approved OLM packages.
-- [ ] `make validate` and FBC validation pass.
-- [ ] FBC release succeeds and produces an IIB index.
 - [ ] Red Hat QE staging access (VPN/proxy, registry credentials, and cluster pull credentials) is confirmed, or a no-VPN mirror plan is prepared.
-- [ ] QE can discover and install the operators from the IIB index.
-- [ ] Every index/CSV image digest is available to the QE cluster or mirror.
-
-### Production
-
+- [ ] Staging image is pullable by immutable digest.
+- [ ] QE staging tests and release evidence are complete.
 - [ ] QE and product approvals are complete.
 - [ ] Production release succeeds.
 - [ ] Images are pullable from `registry.redhat.io` by digest.
-- [ ] Production catalog/index and release notes are archived with the release evidence.
+- [ ] Production pullspec, digest, approvals, security results, and release evidence are archived.
+
+## Optional operator checklist
+
+If the product later becomes an OLM operator, also complete the Appendix FBC/IIB/OperatorHub sections and their separate catalog, index, and installation checks.
 
 ## Troubleshooting and source documents
 

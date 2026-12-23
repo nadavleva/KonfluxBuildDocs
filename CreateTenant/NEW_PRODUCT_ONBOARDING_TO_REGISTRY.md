@@ -167,28 +167,86 @@ Confirm the team is onboarded through the current Cicada/GitOps process and has:
 
 Do not confuse the product EngID with the team ID. Both may appear in product and repository configuration, but they serve different purposes.
 
-### Create and verify the Konflux tenant
+### Create and verify the Konflux tenant through GitOps
 
-Tenant creation is a platform onboarding action, not something a product build creates automatically. Request the tenant through the current Cicada/tenants-config GitOps process and have the platform administrators provision:
+Tenant creation is a platform onboarding action, not something a product build creates automatically. The product team submits a change to the Konflux `tenants-config` Git repository; ArgoCD applies the merged configuration to the Konflux cluster.
 
-- the Konflux namespace (for example, `<product>-tenant`);
-- tenant RBAC and developer access;
-- the tenant service accounts and registry credentials;
-- the tenant’s Quay BUILD organization or namespace;
-- any required integration-test and release-service permissions; and
-- the tenant configuration in the correct Konflux cluster/environment.
+For the RHDR environment, the target is:
 
-After the tenant change is merged and synchronized, verify access with the platform-provided kubeconfig or `oc` login:
+```text
+Cluster:   stone-prod-p02 / stone-prod-p02.hjvn.p1
+Tenant:    rhdr-tenant
+```
+
+Create or update these source paths in `konflux-release-data/tenants-config`:
+
+```text
+cluster/stone-prod-p02/
+├── admin/<product>-tenant/
+│   ├── namespace.yaml              # namespace definition
+│   ├── resource-quota.yaml         # tenant capacity
+│   └── limit-range.yaml             # pod/container limits
+├── tenants/<product>-tenant/
+│   ├── kustomization.yaml
+│   ├── rbac.yaml                   # admins/maintainers/contributors
+│   └── <product>-<version>.yaml    # Application, Components, ImageRepositories
+└── ...
+
+auto-generated/cluster/stone-prod-p02/
+└── .../<product>-tenant/            # generated manifests; commit these too
+```
+
+The individual YAML filenames vary with the `tenants-config` repository version; the directory roles and generated-manifest requirement are the stable contract.
+
+The tenant infrastructure change must provision or request:
+
+- the namespace, quota, and limit range;
+- admin, maintainer, and contributor RBAC;
+- CODEOWNERS entries and platform ownership;
+- the tenant’s Quay BUILD organization/path;
+- service accounts and required registry credentials;
+- integration-test and release-service permissions; and
+- the correct cluster/environment registration.
+
+After adding the tenant source files, use the repository-supported generator and validations:
+
+```bash
+cd tenants-config
+./build-single.sh <product>-tenant       # or ./build-manifests.sh
+cd ..
+tox
+```
+
+Review the generated manifests, commit both the source and `auto-generated/` output, and open the GitLab MR. After approval and merge:
+
+1. ArgoCD detects the `tenants-config` change.
+2. ArgoCD synchronizes the namespace and tenant resources to the target cluster.
+3. Kubernetes creates the namespace, RBAC, quota, and limits.
+4. The Konflux controllers reconcile the Application, Components, and ImageRepositories.
+5. The product team can create builds in the tenant.
+
+Verify synchronization with platform-provided `oc` access:
 
 ```bash
 oc get namespace <product>-tenant
+oc get resourcequota -n <product>-tenant
+oc get rolebinding -n <product>-tenant
 oc get applications -n <product>-tenant
 oc get components -n <product>-tenant
+oc get imagerepositories -n <product>-tenant
 ```
 
-Only after the namespace exists should the product team create the Application and Components described later in this guide. Do not treat creating an Application in the Konflux UI as creating the tenant itself.
+For RHDR, the existing tenant source is documented as:
 
-Use [WORKSPACE_SETUP_GUIDE.md](../WORKSPACE_SETUP_GUIDE.md) for Application/Component registration and [TENANT_NAMING_AND_FORK_STRATEGY.md](../TENANT_NAMING_AND_FORK_STRATEGY.md) for tenant naming and repository configuration. The exact tenant GitOps path and required approvals are environment-specific and must be confirmed with the Konflux platform team.
+```text
+tenants-config/cluster/stone-prod-p02/admin/rhdr-tenant/
+tenants-config/cluster/stone-prod-p02/tenants/rhdr-tenant/
+tenants-config/auto-generated/cluster/stone-prod-p02/.../rhdr-tenant/
+```
+
+Only after the namespace is synchronized should the product team create the Application and Components described later in this guide. Creating an Application in the Konflux UI or applying a Component with `oc` does not create or permanently onboard the tenant; GitOps source remains authoritative.
+
+Use [MR_Description_Template.md](./MR_Description_Template.md) for the tenant-onboarding MR, [WORKSPACE_SETUP_GUIDE.md](../WORKSPACE_SETUP_GUIDE.md) for Application/Component registration, and [TENANT_NAMING_AND_FORK_STRATEGY.md](../TENANT_NAMING_AND_FORK_STRATEGY.md) for naming and repository configuration.
 
 ### 3. Register the Snyk/SAST scan
 
